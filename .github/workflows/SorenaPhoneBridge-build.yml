@@ -1,0 +1,93 @@
+name: Build Sorena Phone Bridge (Windows, Rust)
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract source zip if present
+        shell: pwsh
+        run: |
+          if (Test-Path SorenaPhoneBridge-source.zip) { Expand-Archive -Path SorenaPhoneBridge-source.zip -DestinationPath extracted -Force; Copy-Item extracted/SorenaPhoneBridge/* . -Recurse -Force }
+
+      - name: Restore icons (stored as base64 text)
+        shell: pwsh
+        run: |
+          foreach ($name in @("icon.png", "icon.ico")) {
+            $b64 = Get-Content "src-tauri/icons/$name.b64" -Raw
+            [IO.File]::WriteAllBytes("src-tauri/icons/$name", [Convert]::FromBase64String($b64))
+          }
+
+      - name: Bundle official adb and scrcpy into the installer (no download on user PC)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/tools | Out-Null
+          Invoke-WebRequest "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile platform-tools.zip
+          Expand-Archive platform-tools.zip -DestinationPath pt -Force
+          foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+            Copy-Item "pt/platform-tools/$f" "src-tauri/tools/$f" -Force
+          }
+          $rel = Invoke-RestMethod "https://api.github.com/repos/Genymobile/scrcpy/releases/latest" -Headers @{ "User-Agent" = "SorenaPhoneBridge-build" }
+          $asset = $rel.assets | Where-Object { $_.name -like "*win64*.zip" } | Select-Object -First 1
+          if (-not $asset) { throw "scrcpy win64 asset not found" }
+          Write-Host "scrcpy asset: $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile scrcpy.zip
+          Expand-Archive scrcpy.zip -DestinationPath sc -Force
+          $scExe = Get-ChildItem sc -Recurse -Filter scrcpy.exe | Select-Object -First 1
+          if (-not $scExe) { throw "scrcpy.exe not found in archive" }
+          Copy-Item "$($scExe.Directory.FullName)/*" src-tauri/tools/ -Recurse -Force
+          foreach ($f in @("adb.exe", "scrcpy.exe", "scrcpy-server")) {
+            if (-not (Test-Path "src-tauri/tools/$f")) { throw "bundled tool missing: $f" }
+          }
+          Get-ChildItem src-tauri/tools | Select-Object Name, Length
+
+      - name: Install Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build app and NSIS installer (per-user, upgrades in place)
+        uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: .
+          args: --bundles nsis
+
+      - name: Package portable zip and installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src-tauri/target/release/sorena-phone-bridge.exe dist/SorenaPhoneBridge.exe
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found" }
+          Copy-Item $setup.FullName dist/SorenaPhoneBridge-Setup.exe
+          if ((Get-Item dist/SorenaPhoneBridge-Setup.exe).Length -lt 5MB) { throw "Installer too small: bundled adb/scrcpy tools are missing" }
+          Copy-Item README.md dist/README.md
+          Compress-Archive -Path dist/SorenaPhoneBridge.exe, dist/README.md -DestinationPath SorenaPhoneBridge-windows.zip -Force
+          Get-Item dist/SorenaPhoneBridge.exe, dist/SorenaPhoneBridge-Setup.exe, SorenaPhoneBridge-windows.zip | Select-Object Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SorenaPhoneBridge-windows
+          path: |
+            dist/SorenaPhoneBridge-Setup.exe
+            dist/SorenaPhoneBridge.exe
+            SorenaPhoneBridge-windows.zip
+          if-no-files-found: error
+
+      - name: Publish release with installer, exe and zip
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Sorena Phone Bridge v1.0.${{ github.run_number }}
+          files: |
+            dist/SorenaPhoneBridge-Setup.exe
+            dist/SorenaPhoneBridge.exe
+            SorenaPhoneBridge-windows.zip

@@ -8,9 +8,14 @@ name: Build Sorena Phone Bridge (Windows, Rust)
 permissions:
   contents: write
 
+concurrency:
+  group: sorena-phone-bridge-build
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -46,9 +51,19 @@ jobs:
           if (-not $scExe) { throw "scrcpy.exe not found in archive" }
           Copy-Item "$($scExe.Directory.FullName)/*" src-tauri/tools/ -Recurse -Force
           foreach ($f in @("adb.exe", "scrcpy.exe", "scrcpy-server")) {
-            if (-not (Test-Path "src-tauri/tools/$f")) { throw "bundled tool missing: $f" }
+            $item = Get-Item "src-tauri/tools/$f" -ErrorAction SilentlyContinue
+            if (-not $item -or $item.Length -eq 0) { throw "bundled tool missing/empty: $f" }
           }
           Get-ChildItem src-tauri/tools | Select-Object Name, Length
+
+      - name: Verify version and stable identifier (upgrade in place)
+        shell: pwsh
+        run: |
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if ($conf.version -ne "8.0.0") { throw "expected version 8.0.0, got $($conf.version)" }
+          if ($conf.identifier -ne "com.sorena.phonebridge") { throw "identifier changed: $($conf.identifier)" }
+          if (-not (Select-String -Path src-tauri/Cargo.toml -Pattern 'version = "8.0.0"' -Quiet)) { throw "Cargo.toml version is not 8.0.0" }
+          Write-Host "version $($conf.version), identifier $($conf.identifier)"
 
       - name: Install Rust (stable, MSVC)
         uses: dtolnay/rust-toolchain@stable

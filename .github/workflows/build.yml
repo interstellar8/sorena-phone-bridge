@@ -60,9 +60,9 @@ jobs:
         shell: pwsh
         run: |
           $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          if ($conf.version -ne "8.0.0") { throw "expected version 8.0.0, got $($conf.version)" }
+          if ($conf.version -ne "9.0.0") { throw "expected version 9.0.0, got $($conf.version)" }
           if ($conf.identifier -ne "com.sorena.phonebridge") { throw "identifier changed: $($conf.identifier)" }
-          if (-not (Select-String -Path src-tauri/Cargo.toml -Pattern 'version = "8.0.0"' -Quiet)) { throw "Cargo.toml version is not 8.0.0" }
+          if (-not (Select-String -Path src-tauri/Cargo.toml -Pattern 'version = "9.0.0"' -Quiet)) { throw "Cargo.toml version is not 9.0.0" }
           Write-Host "version $($conf.version), identifier $($conf.identifier)"
 
       - name: Install Rust (stable, MSVC)
